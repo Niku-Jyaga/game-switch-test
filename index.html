@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ゲームスイッチ テスト</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif;
+    background: #fff8ee;
+    color: #444;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 16px;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  h1 { font-size: 28px; margin-bottom: 6px; }
+  .sub { font-size: 14px; color: #888; margin-bottom: 18px; text-align: center; }
+  #connectBtn {
+    font-size: 20px;
+    padding: 14px 36px;
+    border: none;
+    border-radius: 999px;
+    background: #ff8fab;
+    color: #fff;
+    font-weight: bold;
+    cursor: pointer;
+    box-shadow: 0 4px 0 #e56b8c;
+    margin-bottom: 8px;
+  }
+  #connectBtn:active { transform: translateY(3px); box-shadow: 0 1px 0 #e56b8c; }
+  #connectBtn.connected { background: #7bc47f; box-shadow: 0 4px 0 #57a05c; }
+  #status { font-size: 14px; color: #888; min-height: 20px; margin-bottom: 20px; }
+  .buttons {
+    display: flex;
+    gap: 18px;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-bottom: 24px;
+  }
+  .pad { text-align: center; }
+  .circle {
+    width: 130px; height: 130px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 44px;
+    transition: transform 0.08s, box-shadow 0.08s, filter 0.08s;
+    cursor: pointer;
+  }
+  .circle.red    { background: #ffb3b3; box-shadow: 0 8px 0 #e07a7a; }
+  .circle.yellow { background: #ffe9a3; box-shadow: 0 8px 0 #e0c05a; }
+  .circle.blue   { background: #a8d8ff; box-shadow: 0 8px 0 #6fa8d8; }
+  .circle.on.red    { background: #ff5252; }
+  .circle.on.yellow { background: #ffd740; }
+  .circle.on.blue   { background: #40a6ff; }
+  .circle.on {
+    transform: translateY(6px) scale(1.06);
+    box-shadow: 0 2px 0 rgba(0,0,0,0.25);
+    filter: brightness(1.1);
+  }
+  .count { margin-top: 12px; font-size: 18px; font-weight: bold; }
+  #log {
+    width: 100%; max-width: 520px;
+    background: #fff;
+    border: 2px solid #f0e2cc;
+    border-radius: 12px;
+    padding: 12px 16px;
+    font-size: 13px;
+    font-family: monospace;
+    height: 160px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .note { font-size: 12px; color: #aaa; margin-top: 14px; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>🎮 ゲームスイッチ テスト</h1>
+  <p class="sub">XIAOをUSBでつないで「つなぐ」を押してね。<br>ボタンを押すと丸が光って音が鳴るよ。</p>
+
+  <button id="connectBtn">🔌 XIAOとつなぐ</button>
+  <div id="status">まだつながってないよ</div>
+
+  <div class="buttons">
+    <div class="pad">
+      <div class="circle red" id="pad1">🍎</div>
+      <div class="count"><span id="count1">0</span> 回</div>
+    </div>
+    <div class="pad">
+      <div class="circle yellow" id="pad2">⭐</div>
+      <div class="count"><span id="count2">0</span> 回</div>
+    </div>
+    <div class="pad">
+      <div class="circle blue" id="pad3">🐳</div>
+      <div class="count"><span id="count3">0</span> 回</div>
+    </div>
+  </div>
+
+  <div id="log"></div>
+  <p class="note">丸をタップしても試せるよ（デモ動作）</p>
+
+<script>
+  const NOTES = [523.25, 659.25, 783.99]; // ド・ミ・ソ
+  const counts = [0, 0, 0];
+  let audioCtx = null;
+
+  // 接続状態
+  let usbDevice = null;      // WebUSB 経路
+  let serialPort = null;     // Web Serial 経路（フォールバック）
+  let serialReader = null;
+  let keepReading = false;
+  let rxBuffer = '';
+
+  const statusEl = document.getElementById('status');
+  const logEl = document.getElementById('log');
+  const connectBtn = document.getElementById('connectBtn');
+
+  function log(msg) {
+    const time = new Date().toLocaleTimeString('ja-JP');
+    logEl.textContent += `[${time}] ${msg}\n`;
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function beep(index) {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = NOTES[index];
+    gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.4);
+  }
+
+  function setPad(index, on) {
+    const pad = document.getElementById('pad' + (index + 1));
+    pad.classList.toggle('on', on);
+    if (on) {
+      counts[index]++;
+      document.getElementById('count' + (index + 1)).textContent = counts[index];
+      beep(index);
+      if (navigator.vibrate) navigator.vibrate(30);
+    }
+  }
+
+  function handleLine(line) {
+    line = line.trim();
+    if (!line) return;
+    log('受信: ' + line);
+    const m = line.match(/^BTN([123])_(DOWN|UP)$/);
+    if (m) setPad(parseInt(m[1]) - 1, m[2] === 'DOWN');
+    if (line === 'READY') statusEl.textContent = 'つながったよ！ボタンを押してみてね 🎉';
+  }
+
+  function feedText(text) {
+    rxBuffer += text;
+    let idx;
+    while ((idx = rxBuffer.indexOf('\n')) >= 0) {
+      handleLine(rxBuffer.slice(0, idx));
+      rxBuffer = rxBuffer.slice(idx + 1);
+    }
+  }
+
+  function setConnectedUI(connected) {
+    connectBtn.textContent = connected ? '✅ つながってるよ（タップで切断）' : '🔌 XIAOとつなぐ';
+    connectBtn.classList.toggle('connected', connected);
+  }
+
+  // ---- WebUSB + CDC-ACM 経路（Android Chrome 本命）----
+  async function connectWebUsb() {
+    const device = await navigator.usb.requestDevice({
+      filters: [{ vendorId: 0x303A }] // Espressif (XIAO ESP32C3)
+    });
+    await device.open();
+    if (device.configuration === null) await device.selectConfiguration(1);
+
+    // CDC Control (class 0x02) と CDC Data (class 0x0A) のインターフェースを探す
+    let controlIface = null, dataIface = null, inEndpoint = null;
+    for (const iface of device.configuration.interfaces) {
+      for (const alt of iface.alternates) {
+        if (alt.interfaceClass === 0x02 && controlIface === null) {
+          controlIface = iface.interfaceNumber;
+        }
+        if (alt.interfaceClass === 0x0A && dataIface === null) {
+          dataIface = iface.interfaceNumber;
+          for (const ep of alt.endpoints) {
+            if (ep.direction === 'in' && ep.type === 'bulk') inEndpoint = ep.endpointNumber;
+          }
+        }
+      }
+    }
+    if (controlIface === null || dataIface === null || inEndpoint === null) {
+      throw new Error('CDCインターフェースが見つからないよ');
+    }
+    log(`CDC control=#${controlIface} data=#${dataIface} EP IN=${inEndpoint}`);
+
+    await device.claimInterface(controlIface);
+    await device.claimInterface(dataIface);
+
+    // SET_LINE_CODING: 115200bps, 8bit, parity none, stop 1
+    const coding = new Uint8Array(7);
+    const view = new DataView(coding.buffer);
+    view.setUint32(0, 115200, true);
+    coding[4] = 0; // stop bits: 1
+    coding[5] = 0; // parity: none
+    coding[6] = 8; // data bits
+    await device.controlTransferOut({
+      requestType: 'class', recipient: 'interface',
+      request: 0x20, value: 0, index: controlIface
+    }, coding);
+
+    // SET_CONTROL_LINE_STATE: DTR=1, RTS=1
+    await device.controlTransferOut({
+      requestType: 'class', recipient: 'interface',
+      request: 0x22, value: 0x03, index: controlIface
+    });
+
+    usbDevice = device;
+    keepReading = true;
+    const decoder = new TextDecoder();
+    (async () => {
+      while (keepReading && usbDevice) {
+        try {
+          const result = await device.transferIn(inEndpoint, 64);
+          if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
+            feedText(decoder.decode(result.data, { stream: true }));
+          } else if (result.status === 'stall') {
+            await device.clearHalt('in', inEndpoint);
+          }
+        } catch (e) {
+          if (keepReading) {
+            log('読み取りエラー: ' + e.message);
+            disconnect();
+          }
+          break;
+        }
+      }
+    })();
+  }
+
+  // ---- Web Serial 経路（PC Chrome 等のフォールバック）----
+  async function connectWebSerial() {
+    serialPort = await navigator.serial.requestPort({
+      filters: [{ usbVendorId: 0x303A }]
+    });
+    await serialPort.open({ baudRate: 115200 });
+    keepReading = true;
+    const decoder = new TextDecoderStream();
+    const readableClosed = serialPort.readable.pipeTo(decoder.writable).catch(() => {});
+    serialReader = decoder.readable.getReader();
+    (async () => {
+      try {
+        while (keepReading) {
+          const { value, done } = await serialReader.read();
+          if (done) break;
+          feedText(value);
+        }
+      } catch (e) {
+        if (keepReading) log('読み取りエラー: ' + e.message);
+      } finally {
+        try { serialReader.releaseLock(); } catch (e) {}
+        await readableClosed;
+      }
+    })();
+  }
+
+  async function connect() {
+    try {
+      if ('usb' in navigator) {
+        log('WebUSBで接続を試みるよ');
+        await connectWebUsb();
+      } else if ('serial' in navigator) {
+        log('Web Serialで接続を試みるよ');
+        await connectWebSerial();
+      } else {
+        statusEl.textContent = 'このブラウザでは使えないよ（Android Chromeで開いてね）';
+        log('WebUSB / Web Serial どちらも非対応');
+        return;
+      }
+      setConnectedUI(true);
+      statusEl.textContent = '接続したよ。ボタンを押してみてね';
+      log('接続しました');
+    } catch (e) {
+      log('接続エラー: ' + e.name + ' ' + e.message);
+      statusEl.textContent = 'つなげなかったよ。ケーブルとXIAOを確認してね';
+      usbDevice = null;
+      serialPort = null;
+    }
+  }
+
+  async function disconnect() {
+    keepReading = false;
+    if (usbDevice) {
+      try { await usbDevice.close(); } catch (e) {}
+      usbDevice = null;
+    }
+    if (serialPort) {
+      try { if (serialReader) await serialReader.cancel(); } catch (e) {}
+      try { await serialPort.close(); } catch (e) {}
+      serialPort = null;
+    }
+    setConnectedUI(false);
+    statusEl.textContent = '切断したよ';
+    log('切断しました');
+  }
+
+  connectBtn.addEventListener('click', () => {
+    if (usbDevice || serialPort) disconnect(); else connect();
+  });
+
+  if ('usb' in navigator) {
+    navigator.usb.addEventListener('disconnect', (e) => {
+      if (usbDevice && e.device === usbDevice) {
+        log('USBが抜けたみたい');
+        disconnect();
+      }
+    });
+  }
+
+  // デモ動作：丸をタップ／クリックでも反応する
+  for (let i = 0; i < 3; i++) {
+    const pad = document.getElementById('pad' + (i + 1));
+    pad.addEventListener('pointerdown', () => setPad(i, true));
+    pad.addEventListener('pointerup', () => setPad(i, false));
+    pad.addEventListener('pointerleave', () => pad.classList.remove('on'));
+  }
+
+  log('ページを開いたよ');
+  // 診断表示：接続できない原因の切り分け用
+  const diag = {
+    secure: window.isSecureContext,
+    iframe: window.self !== window.top,
+    usb: !!navigator.usb,
+    serial: !!navigator.serial,
+    usbAllowed: (document.permissionsPolicy && document.permissionsPolicy.allowsFeature)
+      ? document.permissionsPolicy.allowsFeature('usb') : '(不明)',
+    ua: navigator.userAgent
+  };
+  log('診断: ' + JSON.stringify(diag, null, 1));
+</script>
+</body>
+</html>
