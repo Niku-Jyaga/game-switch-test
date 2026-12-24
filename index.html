@@ -162,6 +162,7 @@
   let serialPort = null;     // Web Serial 経路（フォールバック）
   let serialReader = null;
   let keepReading = false;
+  let readLoopId = 0;
   let rxBuffer = '';
 
   const statusEl = document.getElementById('status');
@@ -170,7 +171,7 @@
 
   function log(msg) {
     const time = new Date().toLocaleTimeString('ja-JP');
-    logEl.textContent += `[${time}] ${msg}\n`;
+    logEl.textContent = (logEl.textContent + `[${time}] ${msg}\n`).slice(-4000);
     logEl.scrollTop = logEl.scrollHeight;
   }
 
@@ -274,18 +275,23 @@
 
     usbDevice = device;
     keepReading = true;
+    const myLoop = ++readLoopId;
     const decoder = new TextDecoder();
     (async () => {
-      while (keepReading && usbDevice) {
+      while (keepReading && usbDevice && myLoop === readLoopId) {
         try {
           const result = await device.transferIn(inEndpoint, 64);
           if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
-            feedText(decoder.decode(result.data, { stream: true }));
+            try {
+              feedText(decoder.decode(result.data, { stream: true }));
+            } catch (e) {
+              log('表示処理エラー（接続は維持）: ' + e.name + ' ' + e.message);
+            }
           } else if (result.status === 'stall') {
             await device.clearHalt('in', inEndpoint);
           }
         } catch (e) {
-          if (keepReading) {
+          if (keepReading && myLoop === readLoopId) {
             log('読み取りエラー: ' + e.name + ' ' + e.message);
             usbDevice = null;
             setConnectedUI(false);
@@ -376,8 +382,9 @@
     if (manual) manualDisconnect = true;
     keepReading = false;
     if (usbDevice) {
-      try { await usbDevice.close(); } catch (e) {}
+      const dev = usbDevice;
       usbDevice = null;
+      try { await dev.close(); } catch (e) {}
     }
     if (serialPort) {
       try { if (serialReader) await serialReader.cancel(); } catch (e) {}
