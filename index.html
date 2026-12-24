@@ -175,9 +175,15 @@
     logEl.scrollTop = logEl.scrollHeight;
   }
 
-  function beep(index) {
+  function unlockAudio() {
+    // ブラウザの自動再生制限対策：ユーザーのタップ時に音声を有効化しておく
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+  document.addEventListener('pointerdown', unlockAudio);
+
+  function beep(index) {
+    unlockAudio();
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = 'sine';
