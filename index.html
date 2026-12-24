@@ -182,7 +182,7 @@
     const gain = audioCtx.createGain();
     osc.type = 'sine';
     osc.frequency.value = NOTES[index];
-    gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.6, audioCtx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
     osc.connect(gain).connect(audioCtx.destination);
     osc.start();
