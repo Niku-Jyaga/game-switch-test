@@ -224,8 +224,8 @@
   }
 
   // ---- WebUSB + CDC-ACM 経路（Android Chrome 本命）----
-  async function connectWebUsb() {
-    const device = await navigator.usb.requestDevice({
+  async function connectWebUsb(existingDevice) {
+    const device = existingDevice || await navigator.usb.requestDevice({
       filters: [{ vendorId: 0x303A }] // Espressif (XIAO ESP32C3)
     });
     await device.open();
@@ -286,8 +286,11 @@
           }
         } catch (e) {
           if (keepReading) {
-            log('読み取りエラー: ' + e.message);
-            disconnect();
+            log('読み取りエラー: ' + e.name + ' ' + e.message);
+            usbDevice = null;
+            setConnectedUI(false);
+            statusEl.textContent = '接続が切れたよ。再接続を試みるね…';
+            scheduleReconnect();
           }
           break;
         }
@@ -345,7 +348,32 @@
     }
   }
 
-  async function disconnect() {
+  let manualDisconnect = false;
+  let reconnecting = false;
+  async function scheduleReconnect() {
+    if (manualDisconnect || reconnecting || !('usb' in navigator)) return;
+    reconnecting = true;
+    for (let i = 0; i < 6; i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      if (manualDisconnect) break;
+      try {
+        const devices = await navigator.usb.getDevices();
+        const dev = devices.find(d => d.vendorId === 0x303A);
+        if (!dev) { log('再接続待ち… (' + (i + 1) + ')'); continue; }
+        await connectWebUsb(dev);
+        setConnectedUI(true);
+        statusEl.textContent = '再接続したよ。ボタンを押してみてね';
+        log('自動で再接続しました');
+        break;
+      } catch (e) {
+        log('再接続エラー: ' + e.name + ' ' + e.message);
+      }
+    }
+    reconnecting = false;
+  }
+
+  async function disconnect(manual) {
+    if (manual) manualDisconnect = true;
     keepReading = false;
     if (usbDevice) {
       try { await usbDevice.close(); } catch (e) {}
@@ -362,14 +390,19 @@
   }
 
   connectBtn.addEventListener('click', () => {
-    if (usbDevice || serialPort) disconnect(); else connect();
+    if (usbDevice || serialPort) disconnect(true);
+    else { manualDisconnect = false; connect(); }
   });
 
   if ('usb' in navigator) {
     navigator.usb.addEventListener('disconnect', (e) => {
       if (usbDevice && e.device === usbDevice) {
-        log('USBが抜けたみたい');
-        disconnect();
+        log('USBが抜けたみたい。再接続を試みるね…');
+        keepReading = false;
+        usbDevice = null;
+        setConnectedUI(false);
+        statusEl.textContent = '接続が切れたよ。再接続を試みるね…';
+        scheduleReconnect();
       }
     });
   }
