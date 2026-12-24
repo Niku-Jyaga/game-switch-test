@@ -514,7 +514,7 @@
   let rewardShownAt = 0;
   function showReward(level) {
     document.getElementById('rewardImg').src = REWARD_IMGS[level] || REWARD_IMGS[0];
-    showReward(bellLevel);
+    document.getElementById('reward').classList.add('show');
     rewardShownAt = Date.now();
   }
   document.getElementById('reward').addEventListener('click', () => {
