@@ -77,6 +77,22 @@
     word-break: break-all;
   }
   .note { font-size: 12px; color: #aaa; margin-top: 14px; text-align: center; }
+  .bell { width: 100%; max-width: 520px; margin-bottom: 24px; }
+  .bell h2 { font-size: 22px; text-align: center; margin-bottom: 6px; }
+  .bell .how { font-size: 13px; color: #888; text-align: center; margin-bottom: 14px; }
+  .pattern {
+    background: #fff; border: 2px solid #f0e2cc; border-radius: 16px;
+    padding: 14px 16px; margin-bottom: 10px; cursor: pointer;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .pattern:active { transform: scale(0.99); }
+  .pattern .name { font-weight: bold; font-size: 16px; white-space: nowrap; }
+  .pattern .dots { display: flex; gap: 8px; flex-wrap: wrap; }
+  .dot { width: 30px; height: 30px; border-radius: 50%; opacity: 0.35; transition: opacity 0.15s, transform 0.15s; }
+  .dot.red { background: #ff5252; } .dot.yellow { background: #ffd740; } .dot.blue { background: #40a6ff; }
+  .dot.done { opacity: 1; transform: scale(1.15); }
+  .dot.next { opacity: 0.85; outline: 3px dashed #ffb74d; outline-offset: 2px; }
+  #bellMsg { text-align: center; font-size: 18px; font-weight: bold; min-height: 28px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -99,6 +115,13 @@
       <div class="circle blue" id="pad3">🐳</div>
       <div class="count"><span id="count3">0</span> 回</div>
     </div>
+  </div>
+
+  <div class="bell">
+    <h2>🎄 まねっこベル</h2>
+    <p class="how">カードをタップするとお手本が流れるよ。同じ順にボタンを押してね。</p>
+    <div id="patterns"></div>
+    <div id="bellMsg"></div>
   </div>
 
   <div id="log"></div>
@@ -148,6 +171,7 @@
       document.getElementById('count' + (index + 1)).textContent = counts[index];
       beep(index);
       if (navigator.vibrate) navigator.vibrate(30);
+      if (typeof bellPress === 'function') bellPress(index);
     }
   }
 
@@ -332,6 +356,89 @@
     pad.addEventListener('pointerup', () => setPad(i, false));
     pad.addEventListener('pointerleave', () => pad.classList.remove('on'));
   }
+
+  // ---- まねっこベル ----
+  const PATTERNS = [
+    { name: 'レベル1', seq: [0, 1, 2] },
+    { name: 'レベル2', seq: [2, 1, 0, 1] },
+    { name: 'レベル3', seq: [0, 0, 1, 2, 1] }
+  ];
+  const COLOR_NAMES = ['red', 'yellow', 'blue'];
+  let bellSeq = null;      // 現在のパターン
+  let bellProgress = 0;    // どこまで合ったか
+  let bellPlaying = false;  // お手本再生中
+  const bellMsg = document.getElementById('bellMsg');
+  const patternsEl = document.getElementById('patterns');
+
+  function renderPatterns() {
+    patternsEl.innerHTML = '';
+    PATTERNS.forEach((p, pi) => {
+      const card = document.createElement('div');
+      card.className = 'pattern';
+      const name = document.createElement('div');
+      name.className = 'name';
+      name.textContent = '🔔 ' + p.name;
+      card.appendChild(name);
+      const dots = document.createElement('div');
+      dots.className = 'dots';
+      p.seq.forEach((c, i) => {
+        const d = document.createElement('div');
+        d.className = 'dot ' + COLOR_NAMES[c];
+        if (bellSeq === p.seq) {
+          if (i < bellProgress) d.classList.add('done');
+          else if (i === bellProgress) d.classList.add('next');
+        }
+        dots.appendChild(d);
+      });
+      card.appendChild(dots);
+      card.addEventListener('click', () => playPattern(p));
+      patternsEl.appendChild(card);
+    });
+  }
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  async function playPattern(p) {
+    if (bellPlaying) return;
+    bellPlaying = true;
+    bellSeq = p.seq;
+    bellProgress = 0;
+    bellMsg.textContent = 'よく聞いてね…👂';
+    renderPatterns();
+    await sleep(500);
+    for (const c of p.seq) {
+      const pad = document.getElementById('pad' + (c + 1));
+      pad.classList.add('on');
+      beep(c);
+      await sleep(450);
+      pad.classList.remove('on');
+      await sleep(200);
+    }
+    bellPlaying = false;
+    bellMsg.textContent = 'まねして押してね！🎮';
+    renderPatterns();
+  }
+
+  function bellPress(index) {
+    if (!bellSeq || bellPlaying) return;
+    if (index === bellSeq[bellProgress]) {
+      bellProgress++;
+      if (bellProgress >= bellSeq.length) {
+        bellMsg.textContent = '🎉 できたー！ツリーのスイッチを押そう🎄';
+        [0, 1, 2, 1, 2].forEach((c, i) => setTimeout(() => beep(c), i * 160));
+        bellSeq = null;
+        bellProgress = 0;
+      } else {
+        bellMsg.textContent = 'いいね！つぎは…';
+      }
+    } else {
+      bellProgress = 0;
+      bellMsg.textContent = 'おっと、もう一回最初からだよ😊';
+    }
+    renderPatterns();
+  }
+
+  renderPatterns();
 
   log('ページを開いたよ');
   // 診断表示：接続できない原因の切り分け用
