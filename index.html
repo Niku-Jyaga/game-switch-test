@@ -212,10 +212,13 @@
 
   function feedText(text) {
     rxBuffer += text;
+    if (rxBuffer.length > 4096) rxBuffer = rxBuffer.slice(-1024); // 改行なし異常時の上限
     let idx;
     while ((idx = rxBuffer.indexOf('\n')) >= 0) {
-      handleLine(rxBuffer.slice(0, idx));
-      rxBuffer = rxBuffer.slice(idx + 1);
+      const line = rxBuffer.slice(0, idx);
+      rxBuffer = rxBuffer.slice(idx + 1); // 先に取り除いてから処理（例外時の二重処理防止）
+      try { handleLine(line); }
+      catch (e) { log('表示処理エラー（接続は維持）: ' + e.name + ' ' + e.message); }
     }
   }
 
@@ -275,25 +278,29 @@
 
     usbDevice = device;
     keepReading = true;
+    rxBuffer = '';
+    for (let i = 1; i <= 3; i++) document.getElementById('pad' + i).classList.remove('on');
     const myLoop = ++readLoopId;
     const decoder = new TextDecoder();
     (async () => {
       while (keepReading && usbDevice && myLoop === readLoopId) {
         try {
           const result = await device.transferIn(inEndpoint, 64);
+          if (myLoop !== readLoopId) break;
           if (result.status === 'ok' && result.data && result.data.byteLength > 0) {
             try {
               feedText(decoder.decode(result.data, { stream: true }));
             } catch (e) {
               log('表示処理エラー（接続は維持）: ' + e.name + ' ' + e.message);
             }
-          } else if (result.status === 'stall') {
+          } else if (result.status === 'stall' || result.status === 'babble') {
             await device.clearHalt('in', inEndpoint);
           }
         } catch (e) {
           if (keepReading && myLoop === readLoopId) {
             log('読み取りエラー: ' + e.name + ' ' + e.message);
             usbDevice = null;
+            try { await device.close(); } catch (e2) {}
             setConnectedUI(false);
             statusEl.textContent = '接続が切れたよ。再接続を試みるね…';
             scheduleReconnect();
@@ -331,6 +338,8 @@
   }
 
   async function connect() {
+    if (connecting) return;
+    connecting = true;
     try {
       if ('usb' in navigator) {
         log('WebUSBで接続を試みるよ');
@@ -351,14 +360,18 @@
       statusEl.textContent = 'つなげなかったよ。ケーブルとXIAOを確認してね';
       usbDevice = null;
       serialPort = null;
+    } finally {
+      connecting = false;
     }
   }
 
   let manualDisconnect = false;
   let reconnecting = false;
+  let connecting = false;
   async function scheduleReconnect() {
-    if (manualDisconnect || reconnecting || !('usb' in navigator)) return;
+    if (manualDisconnect || reconnecting || connecting || !('usb' in navigator)) return;
     reconnecting = true;
+    connecting = true;
     for (let i = 0; i < 6; i++) {
       await new Promise(r => setTimeout(r, 1000));
       if (manualDisconnect) break;
@@ -376,6 +389,7 @@
       }
     }
     reconnecting = false;
+    connecting = false;
   }
 
   async function disconnect(manual) {
@@ -491,11 +505,12 @@
     if (index === bellSeq[bellProgress]) {
       bellProgress++;
       if (bellProgress >= bellSeq.length) {
-        bellMsg.textContent = '🎉 できたー！';
-        showReward(bellLevel);
-        [0, 1, 2, 1, 2].forEach((c, i) => setTimeout(() => beep(c), i * 160));
+        const level = bellLevel;
         bellSeq = null;
         bellProgress = 0;
+        bellMsg.textContent = '🎉 できたー！';
+        showReward(level);
+        [0, 1, 2, 1, 2].forEach((c, i) => setTimeout(() => beep(c), i * 160));
       } else {
         bellMsg.textContent = 'いいね！つぎは…';
       }
@@ -517,9 +532,9 @@
     document.getElementById('reward').classList.add('show');
     rewardShownAt = Date.now();
   }
-  document.getElementById('reward').addEventListener('click', () => {
-    // 表示した直後のタップ（ボタンを離したときのclick）で即閉じないようにする
-    if (Date.now() - rewardShownAt < 700) return;
+  document.getElementById('reward').addEventListener('pointerdown', () => {
+    // 表示後に新しく触れたタップだけで閉じる（ボタンを離したclickでは閉じない）
+    if (Date.now() - rewardShownAt < 300) return;
     document.getElementById('reward').classList.remove('show');
   });
 
